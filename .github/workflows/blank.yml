@@ -1,0 +1,915 @@
+
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+
+void main() => runApp(const AutoDiagTeslaUI());
+
+class AutoDiagTeslaUI extends StatelessWidget {
+  const AutoDiagTeslaUI({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'AutoDiag Pro - Tesla UI',
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.dark(primary: Colors.blue.shade400, secondary: Colors.blueAccent),
+        scaffoldBackgroundColor: const Color(0xFF061018),
+        useMaterial3: true,
+      ),
+      debugShowCheckedModeBanner: false,
+      home: const SplashScreen(),
+    );
+  }
+}
+
+/* ---------------- Splash ---------------- */
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+class _SplashScreenState extends State<SplashScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Timer(const Duration(milliseconds: 1000), () {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const MainHome()));
+    });
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF04101A),
+      body: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: const [
+          Icon(Icons.ev_station, size: 96, color: Colors.blueAccent),
+          SizedBox(height: 16),
+          Text('AutoDiag Pro', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white)),
+          SizedBox(height: 8),
+          Text('Tesla-style Diagnostic Demo', style: TextStyle(color: Colors.white70)),
+        ]),
+      ),
+    );
+  }
+}
+
+
+/* ---------------- Main Home ---------------- */
+class MainHome extends StatefulWidget {
+  const MainHome({super.key});
+  @override
+  State<MainHome> createState() => _MainHomeState();
+}
+
+class _MainHomeState extends State<MainHome> with SingleTickerProviderStateMixin {
+  // simulated sensors
+  final Random _rnd = Random();
+  Timer? _tick;
+  Map<String, dynamic> sensors = {
+    'rpm': 800,
+    'speed': 0,
+    'coolant': 75,
+    'oilPressure': 1.8,
+    'oilLevel': 65,
+    'fuelLevel': 62,
+    'fuelPressure': 3.2,
+    'tireFL': 2.4, 'tireFR': 2.3, 'tireRL': 2.5, 'tireRR': 2.4,
+    'batteryV': 12.6,
+    'maf': 4.2,
+    'map': 101.3,
+    'throttle': 6.5,
+    'fuelTrim': -1.2,
+    'engineLoad': 18.5,
+    'iat': 28.0
+  };
+
+  List<Map<String, String>> storedDtcs = [
+    {'code': 'P0420', 'desc': 'Catalyst efficiency low'},
+    {'code': 'P0300', 'desc': 'Random misfire detected'},
+  ];
+
+  // demo DTC DB (sample)
+  final List<Map<String, String>> dtcDB = [
+    {'code': 'P0100', 'desc': 'MAF circuit malfunction'},
+    {'code': 'P0171', 'desc': 'System too lean (Bank 1)'},
+    {'code': 'P0300', 'desc': 'Random/multiple misfire'},
+    {'code': 'P0420', 'desc': 'Catalyst efficiency below threshold'},
+    {'code': 'P0500', 'desc': 'Vehicle speed sensor malfunction'},
+    {'code': 'C0035', 'desc': 'Left front wheel speed sensor'},
+    {'code': 'B0020', 'desc': 'Airbag control'},
+    {'code': 'U0100', 'desc': 'Lost communication with ECM'},
+  ];
+
+  // UI animation controller for card tap
+  late AnimationController _aniController;
+
+  // AI assistant state
+  String aiLang = 'AR';
+  List<Map<String, String>> aiMsgs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _aniController = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+    _startSimulation();
+  }
+
+  void _startSimulation() {
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() {
+        final s = DateTime.now().second;
+        sensors['rpm'] = 700 + (s * 30) % 5400;
+        sensors['speed'] = (s * 3) % 200;
+        sensors['coolant'] = 70 + (s % 20);
+        sensors['oilPressure'] = (1.0 + (s % 50) / 25).toDouble();
+        sensors['oilLevel'] = max(10, sensors['oilLevel'] - (s % 19 == 0 ? 1 : 0));
+        sensors['fuelLevel'] = max(3, sensors['fuelLevel'] - (s % 13 == 0 ? 1 : 0));
+        sensors['fuelPressure'] = 2.5 + ((s % 10) / 10);
+        sensors['tireFL'] = 2.3 + ((s % 5) / 50);
+        sensors['tireFR'] = 2.3 + (((s + 1) % 5) / 50);
+        sensors['tireRL'] = 2.4 + (((s + 2) % 5) / 50);
+        sensors['tireRR'] = 2.4 + (((s + 3) % 5) / 50);
+        sensors['batteryV'] = 12.4 + ((s % 6) / 50);
+        sensors['maf'] = 3.0 + (s % 10) / 2;
+        sensors['map'] = 98 + (s % 10);
+        sensors['throttle'] = (s % 20).toDouble();
+        sensors['fuelTrim'] = -2.0 + (s % 5) / 2;
+        sensors['engineLoad'] = (s % 35).toDouble();
+        sensors['iat'] = 20 + (s % 12);
+        if (s % 23 == 0 && storedDtcs.length < 6) {
+          final pick = dtcDB[_rnd.nextInt(dtcDB.length)];
+          storedDtcs.add({'code': pick['code']!, 'desc': pick['desc']!});
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _aniController.dispose();
+    super.dispose();
+  }
+
+  // Systems list and icons
+  final List<Map<String, dynamic>> systems = [
+    {'key': 'ECM', 'label': 'Engine (ECM)', 'icon': Icons.engineering},
+    {'key': 'ABS', 'label': 'Brakes (ABS)', 'icon': Icons.car_repair},
+    {'key': 'BSI', 'label': 'Body (BSI)', 'icon': Icons.memory},
+    {'key': 'Airbag', 'label': 'Airbag', 'icon': Icons.airline_seat_recline_normal},
+    {'key': 'TBL', 'label': 'Lighting (TBL)', 'icon': Icons.lightbulb},
+    {'key': 'Battery', 'label': 'Battery', 'icon': Icons.battery_charging_full},
+  ];
+
+  // AI assistant (simple simulated replies)
+  Future<void> _askAI(String q) async {
+    if (q.trim().isEmpty) return;
+    setState(() => aiMsgs.add({'from': 'user', 'text': q}));
+    await Future.delayed(const Duration(milliseconds: 450));
+    final reply = _aiAnswer(q);
+    setState(() => aiMsgs.add({'from': 'ai', 'text': reply}));
+  }
+
+  String _aiAnswer(String q) {
+    final low = q.toLowerCase();
+    final codeRegex = RegExp(r'\b(p\d{3,4}|c\d{3}|b\d{3}|u\d{3})\b', caseSensitive: false);
+    if (codeRegex.hasMatch(low)) {
+      final code = codeRegex.firstMatch(low)!.group(0)!.toUpperCase();
+      final found = dtcDB.firstWhere((e) => e['code'] == code, orElse: () => {'code': code, 'desc': 'Not found in demo DB'});
+      return aiLang == 'AR' ? '${found['code']}: ${found['desc']}' : '${found['code']}: ${found['desc']}';
+    }
+    if (low.contains('oil') || low.contains('زيت')) {
+      return aiLang == 'AR' ? 'لفحص الزيت: تحقق من مستوى الزيت، الضغط أثناء التشغيل، وتسربات النظام.' : 'For oil: check level, oil pressure while running, and leaks.';
+    }
+    if (low.contains('tire') || low.contains('اطار') || low.contains('tpms')) {
+      return aiLang == 'AR' ? 'افحص ضغط كل إطار، واستعمل جهاز TPMS إن وُجد لإعادة التهيئة.' : 'Check each tire pressure and recalibrate TPMS if available.';
+    }
+    return aiLang == 'AR' ? 'اطرح سؤالًا عن كود DTC أو عن حساس محدد (مثال: ما سبب P0420؟)' : 'Ask about a DTC or a sensor (e.g., What causes P0420?)';
+  }
+
+  // Navigation: tap system card => open detail
+  void _openSystemDetail(Map<String, dynamic> sys) {
+    _aniController.forward(from: 0.0);
+    Navigator.push(context, PageRouteBuilder(
+      transitionDuration: const Duration(milliseconds: 350),
+      pageBuilder: (_, anim, __) {
+        return FadeTransition(opacity: anim, child: SystemDetailPage(system: sys, sensors: sensors, dtcs: storedDtcs));
+      },
+    ));
+  }
+
+  // show full DTC DB
+  void _showDtcDatabase() {
+    showDialog(context: context, builder: (_) {
+      return Dialog(
+        backgroundColor: const Color(0xFF041018),
+        child: Container(
+          width: double.maxFinite,
+          height: 480,
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            Row(children: [const Text('DTC Database (demo)', style: TextStyle(fontWeight: FontWeight.w700)), const Spacer(), IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))]),
+            const Divider(),
+            Expanded(
+              child: ListView.builder(
+                itemCount: dtcDB.length,
+                itemBuilder: (_, i) {
+                  final d = dtcDB[i];
+                  return ListTile(
+                    leading: CircleAvatar(backgroundColor: Colors.blue.shade800, child: Text(d['code']!.substring(1, 3), style: const TextStyle(color: Colors.white))),
+                    title: Text(d['code']!),
+                    subtitle: Text(d['desc']!),
+                  );
+                },
+              ),
+            ),
+          ]),
+        ),
+      );
+    });
+  }
+
+  // open AI assistant page
+  void _openAiAssistant() {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => AiAssistantScreen(aiLang: aiLang, onLangChange: (v) => setState(() => aiLang = v))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AutoDiag Pro • Tesla UI'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        actions: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Center(child: Text('Device: Sim-ELM • Online', style: TextStyle(color: Colors.greenAccent.shade400)))),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(padding: const EdgeInsets.all(14), children: [
+          // top overview cards
+          Text('Overview', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: _overviewCard('RPM', '${sensors['rpm']}', Icons.settings_remote, color: Colors.blueAccent)),
+            const SizedBox(width: 10),
+            Expanded(child: _overviewCard('Speed', '${sensors['speed']} km/h', Icons.speed, color: Colors.cyan)),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _overviewCard('Oil P.', '${sensors['oilPressure'].toStringAsFixed(2)} bar', Icons.opacity, color: Colors.orangeAccent)),
+            const SizedBox(width: 10),
+            Expanded(child: _overviewCard('Battery', '${sensors['batteryV'].toStringAsFixed(2)} V', Icons.battery_full, color: Colors.greenAccent)),
+          ]),
+          const SizedBox(height: 18),
+          // system cards grid
+          Text('Systems', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: systems.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisExtent: 120, crossAxisSpacing: 12, mainAxisSpacing: 12),
+            itemBuilder: (_, i) {
+              final s = systems[i];
+              return GestureDetector(
+                onTap: () => _openSystemDetail(s),
+                child: AnimatedScale(
+                  scale: 1.0,
+                  duration: const Duration(milliseconds: 250),
+                  child: Container(
+                    decoration: BoxDecoration(color: const Color(0xFF07121A), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.blueGrey.shade800)),
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      CircleAvatar(backgroundColor: Colors.blue.shade800, child: Icon(s['icon'], color: Colors.white)),
+                      const SizedBox(height: 10),
+                      Text(s['label'], style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text(_systemStatusText(s['key']), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          // quick actions
+          Row(children: [
+            Expanded(child: ElevatedButton.icon(onPressed: () => setState(() => storedDtcs.add({'code': 'P0${_rnd.nextInt(900)}', 'desc': 'Demo added code'})), icon: const Icon(Icons.refresh), label: const Text('Quick Scan'))),
+            const SizedBox(width: 12),
+            Expanded(child: ElevatedButton.icon(onPressed: _showDtcDatabase, icon: const Icon(Icons.storage), label: const Text('All DTC DB'))),
+          ]),
+          const SizedBox(height: 18),
+          // Stored DTCs preview
+          Text('Stored faults', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          storedDtcs.isEmpty ? const Text('No stored DTCs') : Column(children: storedDtcs.map((d) => Card(
+            color: const Color(0xFF07121A),
+            child: ListTile(
+              leading: CircleAvatar(backgroundColor: Colors.deepOrange.shade700, child: Text(d['code']!.substring(1,3), style: const TextStyle(color: Colors.white))),
+              title: Text(d['code']!),
+              subtitle: Text(d['desc']!),
+              trailing: IconButton(icon: const Icon(Icons.info_outline), onPressed: () {
+                showDialog(context: context, builder: (_) => AlertDialog(
+                  title: Text(d['code']!),
+                  content: Text('${d['desc']!}\n\nSuggested steps:\n1) Inspect sensors/wiring\n2) Check live values\n3) Clear and re-scan'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+                ));
+              }),
+            ),
+          )).toList()),
+          const SizedBox(height: 60), // padding bottom so FAB doesn't cover
+        ]),
+      ),
+      // assistant button bottom-right (small)
+      floatingActionButton: FloatingActionButton.extended(
+        label: const Text('AI'),
+        icon: const Icon(Icons.smart_toy),
+        onPressed: _openAiAssistant,
+      ),
+    );
+  }
+
+  String _systemStatusText(String key) {
+    switch (key) {
+      case 'ECM': return 'OK';
+      case 'ABS': return 'CHECK';
+      case 'BSI': return 'CONNECTED';
+      case 'Airbag': return 'OK';
+      case 'TBL': return 'OK';
+      case 'Battery': return '${sensors['batteryV'].toStringAsFixed(2)} V';
+      default: return '';
+    }
+  }
+
+  Widget _overviewCard(String title, String value, IconData icon, {Color? color}) {
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF07121A), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.blueGrey.shade800)),
+      padding: const EdgeInsets.all(12),
+      child: Row(children: [
+        Container(width: 52, height: 52, decoration: BoxDecoration(color: color?.withAlpha(40) ?? Colors.blue.shade900, borderRadius: BorderRadius.circular(10)),
+          child: Icon(icon, color: color ?? Colors.blueAccent)),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(color: Colors.white70)),
+          const SizedBox(height: 6),
+          Text(value, style: const TextStyle(color: Colors.blueAccent, fontSize: 16, fontWeight: FontWeight.w700)),
+        ])),
+      ]),
+    );
+  }
+}
+
+/* ---------------- System Detail Page ---------------- */
+class SystemDetailPage extends StatelessWidget {
+  final Map<String, dynamic> system;
+  final Map<String, dynamic> sensors;
+  final List<Map<String, String>> dtcs;
+  const SystemDetailPage({super.key, required this.system, required this.sensors, required this.dtcs});
+
+  @override
+  Widget build(BuildContext context) {
+    final String title = system['label'] ?? system['key'];
+    return Scaffold(
+      appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent, elevation: 0),
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: ListView(children: [
+          Card(
+            color: const Color(0xFF07121A),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  CircleAvatar(backgroundColor: Colors.blue.shade800, child: Icon(system['icon'], color: Colors.white)),
+                  const SizedBox(width: 12),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)), const SizedBox(height: 4), Text('Status: OK', style: const TextStyle(color: Colors.white70))]),
+                ]),
+                const SizedBox(height: 12),
+                Text('Live sensors snapshot', style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  _statChip('RPM', '${sensors['rpm']} rpm'),
+                  _statChip('Speed', '${sensors['speed']} km/h'),
+                  _statChip('Coolant', '${sensors['coolant']} °C'),
+                  _statChip('Oil P.', '${sensors['oilPressure'].toStringAsFixed(2)} bar'),
+                  _statChip('Oil Lvl', '${sensors['oilLevel']} %'),
+                  _statChip('Fuel Lvl', '${sensors['fuelLevel']} %'),
+                  _statChip('Fuel P.', '${sensors['fuelPressure'].toStringAsFixed(2)} bar'),
+                  _statChip('Battery', '${sensors['batteryV'].toStringAsFixed(2)} V'),
+                  _statChip('Tires', '${sensors['tireFL'].toStringAsFixed(2)}/${sensors['tireFR'].toStringAsFixed(2)}/${sensors['tireRL'].toStringAsFixed(2)}/${sensors['tireRR'].toStringAsFixed(2)} bar'),
+                ]),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('Related stored DTCs', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          dtcs.isEmpty ? const Text('No related codes') : Column(children: dtcs.map((d) => Card(
+            color: const Color(0xFF07121A),
+            child: ListTile(
+              leading: CircleAvatar(backgroundColor: Colors.orange.shade700, child: Text(d['code']!.substring(1,3), style: const TextStyle(color: Colors.white))),
+              title: Text(d['code']!),
+              subtitle: Text(d['desc']!),
+            ),
+          )).toList()),
+          const SizedBox(height: 18),
+          ElevatedButton.icon(onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Run advanced test (demo)'))), icon: const Icon(Icons.run_circle), label: const Text('Advanced Tests')),
+        ]),
+      ),
+    );
+  }
+
+  Widget _statChip(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(color: const Color(0xFF0B1721), borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)), const SizedBox(height: 6), Text(value, style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.w700))]),
+    );
+  }
+}
+
+/* ---------------- AI Assistant Screen ---------------- */
+class AiAssistantScreen extends StatefulWidget {
+  final String aiLang;
+  final void Function(String) onLangChange;
+  const AiAssistantScreen({super.key, required this.aiLang, required this.onLangChange});
+  @override
+  State<AiAssistantScreen> createState() => _AiAssistantScreenState();
+}
+
+class _AiAssistantScreenState extends State<AiAssistantScreen> {
+  late String lang;
+  final List<Map<String, String>> msgs = [];
+  final TextEditingController ctrl = TextEditingController();
+  bool thinking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    lang = widget.aiLang;
+  }
+
+  Future<void> _send() async {
+    final q = ctrl.text.trim();
+    if (q.isEmpty) return;
+    setState(() {
+     import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+
+void main() => runApp(const AutoDiagTeslaUI());
+
+class AutoDiagTeslaUI extends StatelessWidget {
+  const AutoDiagTeslaUI({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'AutoDiag Pro - Tesla UI',
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        colorScheme: ColorScheme.dark(primary: Colors.blue.shade400, secondary: Colors.blueAccent),
+        scaffoldBackgroundColor: const Color(0xFF061018),
+        useMaterial3: true,
+      ),
+      debugShowCheckedModeBanner: false,
+      home: const SplashScreen(),
+    );
+  }
+}
+
+/* ---------------- Splash ---------------- */
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+class _SplashScreenState extends State<SplashScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Timer(const Duration(milliseconds: 1000), () {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const MainHome()));
+    });
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF04101A),
+      body: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: const [
+          Icon(Icons.ev_station, size: 96, color: Colors.blueAccent),
+          SizedBox(height: 16),
+          Text('AutoDiag Pro', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white)),
+          SizedBox(height: 8),
+          Text('Tesla-style Diagnostic Demo', style: TextStyle(color: Colors.white70)),
+        ]),
+      ),
+    );
+  }
+}
+
+/* ---------------- Main Home ---------------- */
+class MainHome extends StatefulWidget {
+  const MainHome({super.key});
+  @override
+  State<MainHome> createState() => _MainHomeState();
+}
+
+class _MainHomeState extends State<MainHome> with SingleTickerProviderStateMixin {
+  // simulated sensors
+  final Random _rnd = Random();
+  Timer? _tick;
+  Map<String, dynamic> sensors = {
+    'rpm': 800,
+    'speed': 0,
+    'coolant': 75,
+    'oilPressure': 1.8,
+    'oilLevel': 65,
+    'fuelLevel': 62,
+    'fuelPressure': 3.2,
+    'tireFL': 2.4, 'tireFR': 2.3, 'tireRL': 2.5, 'tireRR': 2.4,
+    'batteryV': 12.6,
+    'maf': 4.2,
+    'map': 101.3,
+    'throttle': 6.5,
+    'fuelTrim': -1.2,
+    'engineLoad': 18.5,
+    'iat': 28.0
+  };
+
+  List<Map<String, String>> storedDtcs = [
+    {'code': 'P0420', 'desc': 'Catalyst efficiency low'},
+    {'code': 'P0300', 'desc': 'Random misfire detected'},
+  ];
+
+  // demo DTC DB (sample)
+  final List<Map<String, String>> dtcDB = [
+    {'code': 'P0100', 'desc': 'MAF circuit malfunction'},
+    {'code': 'P0171', 'desc': 'System too lean (Bank 1)'},
+    {'code': 'P0300', 'desc': 'Random/multiple misfire'},
+    {'code': 'P0420', 'desc': 'Catalyst efficiency below threshold'},
+    {'code': 'P0500', 'desc': 'Vehicle speed sensor malfunction'},
+    {'code': 'C0035', 'desc': 'Left front wheel speed sensor'},
+    {'code': 'B0020', 'desc': 'Airbag control'},
+    {'code': 'U0100', 'desc': 'Lost communication with ECM'},
+  ];
+
+  // UI animation controller for card tap
+  late AnimationController _aniController;
+
+  // AI assistant state
+  String aiLang = 'AR';
+  List<Map<String, String>> aiMsgs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _aniController = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+    _startSimulation();
+  }
+
+  void _startSimulation() {
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() {
+        final s = DateTime.now().second;
+        sensors['rpm'] = 700 + (s * 30) % 5400;
+        sensors['speed'] = (s * 3) % 200;
+        sensors['coolant'] = 70 + (s % 20);
+        sensors['oilPressure'] = (1.0 + (s % 50) / 25).toDouble();
+        sensors['oilLevel'] = max(10, sensors['oilLevel'] - (s % 19 == 0 ? 1 : 0));
+        sensors['fuelLevel'] = max(3, sensors['fuelLevel'] - (s % 13 == 0 ? 1 : 0));
+        sensors['fuelPressure'] = 2.5 + ((s % 10) / 10);
+        sensors['tireFL'] = 2.3 + ((s % 5) / 50);
+        sensors['tireFR'] = 2.3 + (((s + 1) % 5) / 50);
+        sensors['tireRL'] = 2.4 + (((s + 2) % 5) / 50);
+        sensors['tireRR'] = 2.4 + (((s + 3) % 5) / 50);
+        sensors['batteryV'] = 12.4 + ((s % 6) / 50);
+        sensors['maf'] = 3.0 + (s % 10) / 2;
+        sensors['map'] = 98 + (s % 10);
+        sensors['throttle'] = (s % 20).toDouble();
+        sensors['fuelTrim'] = -2.0 + (s % 5) / 2;
+        sensors['engineLoad'] = (s % 35).toDouble();
+        sensors['iat'] = 20 + (s % 12);
+        if (s % 23 == 0 && storedDtcs.length < 6) {
+          final pick = dtcDB[_rnd.nextInt(dtcDB.length)];
+          storedDtcs.add({'code': pick['code']!, 'desc': pick['desc']!});
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _aniController.dispose();
+    super.dispose();
+  }
+
+  // Systems list and icons
+  final List<Map<String, dynamic>> systems = [
+    {'key': 'ECM', 'label': 'Engine (ECM)', 'icon': Icons.engineering},
+    {'key': 'ABS', 'label': 'Brakes (ABS)', 'icon': Icons.car_repair},
+    {'key': 'BSI', 'label': 'Body (BSI)', 'icon': Icons.memory},
+    {'key': 'Airbag', 'label': 'Airbag', 'icon': Icons.airline_seat_recline_normal},
+    {'key': 'TBL', 'label': 'Lighting (TBL)', 'icon': Icons.lightbulb},
+    {'key': 'Battery', 'label': 'Battery', 'icon': Icons.battery_charging_full},
+  ];
+
+  // AI assistant (simple simulated replies)
+  Future<void> _askAI(String q) async {
+    if (q.trim().isEmpty) return;
+    setState(() => aiMsgs.add({'from': 'user', 'text': q}));
+    await Future.delayed(const Duration(milliseconds: 450));
+    final reply = _aiAnswer(q);
+    setState(() => aiMsgs.add({'from': 'ai', 'text': reply}));
+  }
+
+  String _aiAnswer(String q) {
+    final low = q.toLowerCase();
+    final codeRegex = RegExp(r'\b(p\d{3,4}|c\d{3}|b\d{3}|u\d{3})\b', caseSensitive: false);
+    if (codeRegex.hasMatch(low)) {
+      final code = codeRegex.firstMatch(low)!.group(0)!.toUpperCase();
+      final found = dtcDB.firstWhere((e) => e['code'] == code, orElse: () => {'code': code, 'desc': 'Not found in demo DB'});
+      return aiLang == 'AR' ? '${found['code']}: ${found['desc']}' : '${found['code']}: ${found['desc']}';
+    }
+    if (low.contains('oil') || low.contains('زيت')) {
+      return aiLang == 'AR' ? 'لفحص الزيت: تحقق من مستوى الزيت، الضغط أثناء التشغيل، وتسربات النظام.' : 'For oil: check level, oil pressure while running, and leaks.';
+    }
+    if (low.contains('tire') || low.contains('اطار') || low.contains('tpms')) {
+      return aiLang == 'AR' ? 'افحص ضغط كل إطار، واستعمل جهاز TPMS إن وُجد لإعادة التهيئة.' : 'Check each tire pressure and recalibrate TPMS if available.';
+    }
+    return aiLang == 'AR' ? 'اطرح سؤالًا عن كود DTC أو عن حساس محدد (مثال: ما سبب P0420؟)' : 'Ask about a DTC or a sensor (e.g., What causes P0420?)';
+  }
+
+  // Navigation: tap system card => open detail
+  void _openSystemDetail(Map<String, dynamic> sys) {
+    _aniController.forward(from: 0.0);
+    Navigator.push(context, PageRouteBuilder(
+      transitionDuration: const Duration(milliseconds: 350),
+      pageBuilder: (_, anim, __) {
+        return FadeTransition(opacity: anim, child: SystemDetailPage(system: sys, sensors: sensors, dtcs: storedDtcs));
+      },
+    ));
+  }
+
+  // show full DTC DB
+  void _showDtcDatabase() {
+    showDialog(context: context, builder: (_) {
+      return Dialog(
+        backgroundColor: const Color(0xFF041018),
+        child: Container(
+          width: double.maxFinite,
+          height: 480,
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            Row(children: [const Text('DTC Database (demo)', style: TextStyle(fontWeight: FontWeight.w700)), const Spacer(), IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))]),
+            const Divider(),
+            Expanded(
+              child: ListView.builder(
+                itemCount: dtcDB.length,
+                itemBuilder: (_, i) {
+                  final d = dtcDB[i];
+                  return ListTile(
+                    leading: CircleAvatar(backgroundColor: Colors.blue.shade800, child: Text(d['code']!.substring(1, 3), style: const TextStyle(color: Colors.white))),
+                    title: Text(d['code']!),
+                    subtitle: Text(d['desc']!),
+                  );
+                },
+              ),
+            ),
+          ]),
+        ),
+      );
+    });
+  }
+
+  // open AI assistant page
+  void _openAiAssistant() {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => AiAssistantScreen(aiLang: aiLang, onLangChange: (v) => setState(() => aiLang = v))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AutoDiag Pro • Tesla UI'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        actions: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Center(child: Text('Device: Sim-ELM • Online', style: TextStyle(color: Colors.greenAccent.shade400)))),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(padding: const EdgeInsets.all(14), children: [
+          // top overview cards
+          Text('Overview', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: _overviewCard('RPM', '${sensors['rpm']}', Icons.settings_remote, color: Colors.blueAccent)),
+            const SizedBox(width: 10),
+            Expanded(child: _overviewCard('Speed', '${sensors['speed']} km/h', Icons.speed, color: Colors.cyan)),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _overviewCard('Oil P.', '${sensors['oilPressure'].toStringAsFixed(2)} bar', Icons.opacity, color: Colors.orangeAccent)),
+            const SizedBox(width: 10),
+            Expanded(child: _overviewCard('Battery', '${sensors['batteryV'].toStringAsFixed(2)} V', Icons.battery_full, color: Colors.greenAccent)),
+          ]),
+          const SizedBox(height: 18),
+          // system cards grid
+          Text('Systems', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: systems.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisExtent: 120, crossAxisSpacing: 12, mainAxisSpacing: 12),
+            itemBuilder: (_, i) {
+              final s = systems[i];
+              return GestureDetector(
+                onTap: () => _openSystemDetail(s),
+                child: AnimatedScale(
+                  scale: 1.0,
+                  duration: const Duration(milliseconds: 250),
+                  child: Container(
+                    decoration: BoxDecoration(color: const Color(0xFF07121A), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.blueGrey.shade800)),
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      CircleAvatar(backgroundColor: Colors.blue.shade800, child: Icon(s['icon'], color: Colors.white)),
+                      const SizedBox(height: 10),
+                      Text(s['label'], style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text(_systemStatusText(s['key']), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          // quick actions
+          Row(children: [
+            Expanded(child: ElevatedButton.icon(onPressed: () => setState(() => storedDtcs.add({'code': 'P0${_rnd.nextInt(900)}', 'desc': 'Demo added code'})), icon: const Icon(Icons.refresh), label: const Text('Quick Scan'))),
+            const SizedBox(width: 12),
+            Expanded(child: ElevatedButton.icon(onPressed: _showDtcDatabase, icon: const Icon(Icons.storage), label: const Text('All DTC DB'))),
+          ]),
+          const SizedBox(height: 18),
+          // Stored DTCs preview
+          Text('Stored faults', style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          storedDtcs.isEmpty ? const Text('No stored DTCs') : Column(children: storedDtcs.map((d) => Card(
+            color: const Color(0xFF07121A),
+            child: ListTile(
+              leading: CircleAvatar(backgroundColor: Colors.deepOrange.shade700, child: Text(d['code']!.substring(1,3), style: const TextStyle(color: Colors.white))),
+              title: Text(d['code']!),
+              subtitle: Text(d['desc']!),
+              trailing: IconButton(icon: const Icon(Icons.info_outline), onPressed: () {
+                showDialog(context: context, builder: (_) => AlertDialog(
+                  title: Text(d['code']!),
+                  content: Text('${d['desc']!}\n\nSuggested steps:\n1) Inspect sensors/wiring\n2) Check live values\n3) Clear and re-scan'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+                ));
+              }),
+            ),
+          )).toList()),
+          const SizedBox(height: 60), // padding bottom so FAB doesn't cover
+        ]),
+      ),
+      // assistant button bottom-right (small)
+      floatingActionButton: FloatingActionButton.extended(
+        label: const Text('AI'),
+        icon: const Icon(Icons.smart_toy),
+        onPressed: _openAiAssistant,
+      ),
+    );
+  }
+
+  String _systemStatusText(String key) {
+    switch (key) {
+      case 'ECM': return 'OK';
+      case 'ABS': return 'CHECK';
+      case 'BSI': return 'CONNECTED';
+      case 'Airbag': return 'OK';
+      case 'TBL': return 'OK';
+      case 'Battery': return '${sensors['batteryV'].toStringAsFixed(2)} V';
+      default: return '';
+    }
+  }
+
+  Widget _overviewCard(String title, String value, IconData icon, {Color? color}) {
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF07121A), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.blueGrey.shade800)),
+      padding: const EdgeInsets.all(12),
+      child: Row(children: [
+        Container(width: 52, height: 52, decoration: BoxDecoration(color: color?.withAlpha(40) ?? Colors.blue.shade900, borderRadius: BorderRadius.circular(10)),
+          child: Icon(icon, color: color ?? Colors.blueAccent)),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(color: Colors.white70)),
+          const SizedBox(height: 6),
+          Text(value, style: const TextStyle(color: Colors.blueAccent, fontSize: 16, fontWeight: FontWeight.w700)),
+        ])),
+      ]),
+    );
+  }
+}
+
+/* ---------------- System Detail Page ---------------- */
+class SystemDetailPage extends StatelessWidget {
+  final Map<String, dynamic> system;
+  final Map<String, dynamic> sensors;
+  final List<Map<String, String>> dtcs;
+  const SystemDetailPage({super.key, required this.system, required this.sensors, required this.dtcs});
+
+  @override
+  Widget build(BuildContext context) {
+    final String title = system['label'] ?? system['key'];
+    return Scaffold(
+      appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent, elevation: 0),
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: ListView(children: [
+          Card(
+            color: const Color(0xFF07121A),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  CircleAvatar(backgroundColor: Colors.blue.shade800, child: Icon(system['icon'], color: Colors.white)),
+                  const SizedBox(width: 12),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)), const SizedBox(height: 4), Text('Status: OK', style: const TextStyle(color: Colors.white70))]),
+                ]),
+                const SizedBox(height: 12),
+                Text('Live sensors snapshot', style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  _statChip('RPM', '${sensors['rpm']} rpm'),
+                  _statChip('Speed', '${sensors['speed']} km/h'),
+                  _statChip('Coolant', '${sensors['coolant']} °C'),
+                  _statChip('Oil P.', '${sensors['oilPressure'].toStringAsFixed(2)} bar'),
+                  _statChip('Oil Lvl', '${sensors['oilLevel']} %'),
+                  _statChip('Fuel Lvl', '${sensors['fuelLevel']} %'),
+                  _statChip('Fuel P.', '${sensors['fuelPressure'].toStringAsFixed(2)} bar'),
+                  _statChip('Battery', '${sensors['batteryV'].toStringAsFixed(2)} V'),
+                  _statChip('Tires', '${sensors['tireFL'].toStringAsFixed(2)}/${sensors['tireFR'].toStringAsFixed(2)}/${sensors['tireRL'].toStringAsFixed(2)}/${sensors['tireRR'].toStringAsFixed(2)} bar'),
+                ]),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('Related stored DTCs', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          dtcs.isEmpty ? const Text('No related codes') : Column(children: dtcs.map((d) => Card(
+            color: const Color(0xFF07121A),
+            child: ListTile(
+              leading: CircleAvatar(backgroundColor: Colors.orange.shade700, child: Text(d['code']!.substring(1,3), style: const TextStyle(color: Colors.white))),
+              title: Text(d['code']!),
+              subtitle: Text(d['desc']!),
+            ),
+          )).toList()),
+          const SizedBox(height: 18),
+          ElevatedButton.icon(onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Run advanced test (demo)'))), icon: const Icon(Icons.run_circle), label: const Text('Advanced Tests')),
+        ]),
+      ),
+    );
+  }
+
+  Widget _statChip(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(color: const Color(0xFF0B1721), borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)), const SizedBox(height: 6), Text(value, style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.w700))]),
+    );
+  }
+}
+
+/* ---------------- AI Assistant Screen ---------------- */
+class AiAssistantScreen extends StatefulWidget {
+  final String aiLang;
+  final void Function(String) onLangChange;
+  const AiAssistantScreen({super.key, required this.aiLang, required this.onLangChange});
+  @override
+  State<AiAssistantScreen> createState() => _AiAssistantScreenState();
+}
+
+class _AiAssistantScreenState extends State<AiAssistantScreen> {
+  late String lang;
+  final List<Map<String, String>> msgs = [];
+  final TextEditingController ctrl = TextEditingController();
+  bool thinking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    lang = widget.aiLang;
+  }
+
+  Future<void> _send() async {
+    final q = ctrl.text.trim();
+    if (q.isEmpty) return;
+    setState(() {
+     
